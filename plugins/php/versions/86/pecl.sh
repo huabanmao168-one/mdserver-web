@@ -59,10 +59,10 @@ case "$module" in
         sha256=d7fa9fa9cd2d77c65280fcfcb03bcabbcc867ec967937f47fbad419bec46b0b0
         ;;
     sodium|pgsql)
-        source_name=php-8.6.0
+        source_name=php-8.6.1
         source_subdir="/ext/$module"
-        source_url=https://www.php.net/distributions/php-8.6.0.tar.xz
-        sha256=5f84beaa3d763aee1e4feed99bf54ec692c383b322e25626807b589238c3a087
+        source_url=https://www.php.net/distributions/php-8.6.1.tar.xz
+        sha256=0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd
         ;;
     *) echo "未知的 PHP 8.6 扩展：$module" >&2; exit 1 ;;
 esac

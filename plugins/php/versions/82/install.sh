@@ -11,9 +11,9 @@ serverPath=$(dirname "$rootPath")
 sourcePath=${serverPath}/source
 sysName=`uname`
 
-version=8.2.35
+version=8.2.37
 PHP_VER=82
-md5_file_ok=5737b98601fe5ab1b8c5db0c82ed3158acb9283ed3081ffe2faffb9ac81455e6
+source_sha256=aa378de49f461ec66f17e9f6ed6df755452744680fad67275df60e70b40c4263
 Install_php()
 {
 #------------------------ install start ------------------------------------#
@@ -30,42 +30,9 @@ if [ "$?" = "0" ];then
 	cd ${rootPath}/plugins/php/lib && /bin/bash oniguruma.sh
 fi
 
-if [ ! -d $sourcePath/php/php${PHP_VER} ];then
-
-	# ----------------------------------------------------------------------- #
-	# 中国优化安装
-	cn=$(curl -fsSL -m 10 -s http://ipinfo.io/json | grep "\"country\": \"CN\"")
-	LOCAL_ADDR=common
-	if [ ! -z "$cn" ] || [ "$?" = "0" ] ;then
-		LOCAL_ADDR=cn
-	fi
-
-	if [ "$LOCAL_ADDR" = "cn" ];then
-		if [ ! -f $sourcePath/php/php-${version}.tar.xz ];then
-			wget --no-check-certificate -O $sourcePath/php/php-${version}.tar.xz https://mirrors.nju.edu.cn/php/php-${version}.tar.xz
-		fi
-	fi
-	# ----------------------------------------------------------------------- #
-
-	if [ ! -f $sourcePath/php/php-${version}.tar.xz ];then
-		wget --no-check-certificate -O $sourcePath/php/php-${version}.tar.xz https://www.php.net/distributions/php-${version}.tar.xz
-	fi
-
-	#检测文件是否损坏.
-	if [ -f $sourcePath/php/php-${version}.tar.xz ];then
-		md5_file=`sha256sum $sourcePath/php/php-${version}.tar.xz  | awk '{print $1}'`
-		if [ "${md5_file}" != "${md5_file_ok}" ]; then
-			echo "PHP${version} 下载文件不完整,重新安装"
-			rm -rf $sourcePath/php/php-${version}.tar.xz
-			exit
-		fi
-	fi
-	
-	cd $sourcePath/php && tar -Jxf $sourcePath/php/php-${version}.tar.xz
-	mv $sourcePath/php/php-${version} $sourcePath/php/php${PHP_VER}
-fi
-
-cd $sourcePath/php/php${PHP_VER}
+. "$rootPath/plugins/php/versions/source.sh" || return 1
+prepare_php_source || return 1
+cd "$sourcePath/php/php$PHP_VER" || return 1
 
 OPTIONS='--without-iconv'
 
@@ -125,7 +92,7 @@ else
 fi
 
 # echo "$sourcePath/php/php${PHP_VER}"
-if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" == "upgrade" ];then
+if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" = "upgrade" ];then
 	cd $sourcePath/php/php${PHP_VER}
 	./configure \
 	--prefix=$serverPath/php/${PHP_VER} \
@@ -147,8 +114,8 @@ if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" == "upgrade" ];then
 	--disable-intl \
 	--disable-fileinfo \
 	$OPTIONS \
-	--enable-fpm
-	make clean && make -j${cpuCore} && make install && make clean
+	--enable-fpm || return 1
+	make clean && make -j${cpuCore} && make install && make clean || return 1
 
 	rm -rf $sourcePath/php/php${PHP_VER}
 fi 

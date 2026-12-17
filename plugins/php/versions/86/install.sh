@@ -11,9 +11,9 @@ serverPath=$(dirname "$rootPath")
 sourcePath=${serverPath}/source
 sysName=`uname`
 
-version=8.6.0
+version=8.6.1
 PHP_VER=86
-source_sha256=5f84beaa3d763aee1e4feed99bf54ec692c383b322e25626807b589238c3a087
+source_sha256=0f10e14e6ba8727db99623ec63f71db63f7057bb64553b6da5b6332673cb95dd
 Install_php()
 {
 #------------------------ install start ------------------------------------#
@@ -30,25 +30,9 @@ if [ "$?" = "0" ];then
 	cd ${rootPath}/plugins/php/lib && /bin/bash oniguruma.sh
 fi
 
-if [ ! -d $sourcePath/php/php${PHP_VER} ];then
-
-    archive="$sourcePath/php/php-$version.tar.xz"
-    if [ ! -s "$archive" ]; then
-        curl -fL --retry 2 -o "$archive.tmp" "https://www.php.net/distributions/php-$version.tar.xz" || return 1
-        mv "$archive.tmp" "$archive" || return 1
-    fi
-    hash_command="sha256sum"
-    if ! command -v sha256sum >/dev/null 2>&1; then
-        hash_command="shasum -a 256"
-    fi
-    if ! printf '%s  %s\n' "$source_sha256" "$archive" | $hash_command -c -; then
-        rm -f "$archive"
-        return 1
-    fi
-    cd "$sourcePath/php" && tar -Jxf "$archive" && mv "php-$version" "php$PHP_VER" || return 1
-fi
-
-cd $sourcePath/php/php${PHP_VER}
+. "$rootPath/plugins/php/versions/source.sh" || return 1
+prepare_php_source || return 1
+cd "$sourcePath/php/php$PHP_VER" || return 1
 
 OPTIONS='--without-iconv'
 

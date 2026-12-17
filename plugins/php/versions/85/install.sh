@@ -11,9 +11,9 @@ serverPath=$(dirname "$rootPath")
 sourcePath=${serverPath}/source
 sysName=`uname`
 
-version=8.5.12
+version=8.5.14
 PHP_VER=85
-md5_file_ok=08bc2eba2a588654ade1357174aa646b761556c862dda0678345ee29ed481209
+source_sha256=1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
 Install_php()
 {
 #------------------------ install start ------------------------------------#
@@ -30,44 +30,9 @@ if [ "$?" = "0" ];then
 	cd ${rootPath}/plugins/php/lib && /bin/bash oniguruma.sh
 fi
 
-if [ ! -d $sourcePath/php/php${PHP_VER} ];then
-
-	# ----------------------------------------------------------------------- #
-	# 中国优化安装
-	cn=$(curl -fsSL -m 10 -s http://ipinfo.io/json | grep "\"country\": \"CN\"")
-	LOCAL_ADDR=common
-	if [ ! -z "$cn" ];then
-		LOCAL_ADDR=cn
-	fi
-
-	if [ "$LOCAL_ADDR" = "cn" ];then
-		if [ ! -f $sourcePath/php/php-${version}.tar.xz ];then
-			wget --no-check-certificate -O $sourcePath/php/php-${version}.tar.xz https://mirrors.nju.edu.cn/php/php-${version}.tar.xz
-		fi
-	fi
-	# ----------------------------------------------------------------------- #
-	
-
-	if [ ! -f $sourcePath/php/php-${version}.tar.xz ];then
-		wget --no-check-certificate -O $sourcePath/php/php-${version}.tar.xz https://www.php.net/distributions/php-${version}.tar.xz
-		# wget --no-check-certificate -O $sourcePath/php/php-${version}.tar.xz https://downloads.php.net/~edorian/php-${version}.tar.xz
-	fi
-
-	#检测文件是否损坏.
-	if [ -f $sourcePath/php/php-${version}.tar.xz ];then
-		md5_file=`sha256sum $sourcePath/php/php-${version}.tar.xz  | awk '{print $1}'`
-		if [ "${md5_file}" != "${md5_file_ok}" ]; then
-			echo "PHP${version} 下载文件不完整,重新安装"
-			rm -rf $sourcePath/php/php-${version}.tar.xz
-			exit
-		fi
-	fi
-	
-	cd $sourcePath/php && tar -Jxf $sourcePath/php/php-${version}.tar.xz
-	mv $sourcePath/php/php-${version} $sourcePath/php/php${PHP_VER}
-fi
-
-cd $sourcePath/php/php${PHP_VER}
+. "$rootPath/plugins/php/versions/source.sh" || return 1
+prepare_php_source || return 1
+cd "$sourcePath/php/php$PHP_VER" || return 1
 
 OPTIONS='--without-iconv'
 
@@ -128,7 +93,7 @@ fi
 
 echo "$sourcePath/php/php${PHP_VER}"
 
-if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" == "upgrade" ];then
+if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" = "upgrade" ];then
 	cd $sourcePath/php/php${PHP_VER}
 	# ./buildconf --force
 	./configure \
@@ -152,8 +117,8 @@ if [ ! -d $serverPath/php/${PHP_VER} ] || [ "$action" == "upgrade" ];then
 	--disable-intl \
 	--disable-fileinfo \
 	$OPTIONS \
-	--enable-fpm
-	make clean && make -j${cpuCore} && make install && make clean
+	--enable-fpm || return 1
+	make clean && make -j${cpuCore} && make install && make clean || return 1
 
 	rm -rf $sourcePath/php/php${PHP_VER}
 fi 
