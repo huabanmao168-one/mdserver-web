@@ -283,10 +283,7 @@ class backupTools:
         start_time = time.time()
 
         # 清空 stderr 日志
-        try:
-            open(pg_dump_stderr, 'w').close()
-        except Exception:
-            pass
+        mw.clearFile(pg_dump_stderr)
 
         mw.execShell(cmd)
         out_time = time.time() - start_time
@@ -377,10 +374,7 @@ class backupTools:
             print("  保留最新 %s 份, 清理 %d 份过期:" % (count, num_to_del))
             for backup in backups:
                 full = backup_path + "/" + backup
-                try:
-                    os.remove(full)
-                except OSError:
-                    pass
+                mw.deleteFile(full)
                 print("    - %s" % backup)
                 num_to_del -= 1
                 if num_to_del < 1:

@@ -9,6 +9,7 @@
 # ---------------------------------------------------------------------------------
 
 import io
+import re
 import time
 import base64
 import hashlib
@@ -22,25 +23,25 @@ from flask import redirect
 from flask import Response
 from flask import request,g
 
-from admin.common import isLogined
+from admin.common import isLogined,getLoginExpire
 from admin.user_login_check import panel_login_required
-from admin import cache,session
+from admin.login_crypto import getLoginKeyB64
+from admin import cache,session,single_login
 
 import core.mw as mw
 import thisdb
 
 from .dashboard import blueprint
 
+QUICK_LOGIN_KEY_OPTION = 'quick_login_key'
+QUICK_LOGIN_OPTION = 'quick_login'
+QUICK_LOGIN_TICKET_TTL = 60
 
 def getLoginPageUrl():
     admin_path = thisdb.getOption('admin_path')
     if admin_path:
         return '/' + admin_path
     return '/login'
-
-
-QUICK_LOGIN_KEY_OPTION = 'quick_login_key'
-QUICK_LOGIN_TICKET_TTL = 60
 
 
 def getQuickLoginKey():
@@ -59,6 +60,10 @@ def resetQuickLoginKey():
 
 
 def isQuickLoginEnabled():
+    # 快捷登录总开关, 默认关闭
+    quick_login = thisdb.getOptionByJson(QUICK_LOGIN_OPTION, default={'open': False})
+    if not (quick_login and quick_login.get('open')):
+        return False
     # 开启二次验证时不签发快捷登录票据, 避免绕过 TOTP
     two_step_verification = thisdb.getOptionByJson('two_step_verification', default={'open':False})
     return not (two_step_verification and two_step_verification.get('open'))
@@ -104,6 +109,9 @@ def quickLoginTicket():
         return mw.returnJson(False, '面板已经关闭!')
 
     if not isQuickLoginEnabled():
+        quick_login = thisdb.getOptionByJson(QUICK_LOGIN_OPTION, default={'open': False})
+        if not (quick_login and quick_login.get('open')):
+            return mw.returnJson(False, '目标面板未开启快捷登录!')
         return mw.returnJson(False, '目标面板已开启二次验证, 请手动登录!')
 
     key = request.form.get('key', '').strip()
@@ -148,7 +156,9 @@ def quickLoginEntry():
     session.clear()
     session['login'] = True
     session['username'] = info['name']
-    session['overdue'] = int(time.time()) + 7 * 24 * 60 * 60
+    session['overdue'] = int(time.time()) + getLoginExpire()
+    # 单点登录: 当前会话设为唯一有效会话, 其它会话失效
+    single_login.loginBind()
     # regenerate session 防会话固定
     thisdb.updateUserLoginTime()
     mw.writeLog('用户登录', mw.getInfo("快捷登录成功,帐号:{1},登录IP:{2}", (info['name'], mw.getClientIp())))
@@ -202,7 +212,8 @@ def setErrorNum(key, empty=False, expire=3600):
     return True
 
 def login_temp_user(token):
-    if len(token) != 32:
+    token = (token or '').strip()
+    if len(token) != 32 or re.fullmatch(r'[0-9a-f]{32}', token) is None:
         return '错误的参数!'
 
     skey = mw.getClientIp() + '_temp_login'
@@ -216,16 +227,24 @@ def login_temp_user(token):
         setErrorNum(skey)
         return '验证失败!'
 
-    if stime > int(tmp_data['expire']):
+    # 一次性令牌: 已过期、已使用或状态异常的令牌一律拒绝
+    if stime > int(tmp_data['expire'] or 0):
         setErrorNum(skey)
-        return "过期"
+        return '验证失败!'
+    if int(tmp_data['state'] or 0) != 0 or int(tmp_data['login_time'] or 0) != 0:
+        setErrorNum(skey)
+        return '验证失败!'
 
     user_data = thisdb.getUserById(1)
     login_addr = mw.getClientIp() + ":" + str(request.environ.get('REMOTE_PORT'))
+
+    # 原子占用令牌: 并发或重放时只有一个请求能成功, 失败即拒绝
+    if thisdb.consumeTempLoginByToken(token, login_addr) != 1:
+        setErrorNum(skey)
+        return '验证失败!'
+
     mw.writeLog('用户临时登录', "登录成功,帐号:{1},登录IP:{2}",(user_data['name'], login_addr))
 
-    mw.M('temp_login').where('id=?',(tmp_data['id'],)).update({"login_time": stime, 'state': 1, 'login_addr': login_addr})
-    
     session.clear()  # regenerate session 防会话固定
     session['login'] = True
     session['username'] = user_data['name']
@@ -233,7 +252,9 @@ def login_temp_user(token):
     session['tmp_login_id'] = str(tmp_data['id'])
     session['tmp_login_expire'] = int(tmp_data['expire'])
     session['uid'] = user_data['id']
-    
+    # 单点登录: 临时登录同样只保留当前会话
+    single_login.loginBind()
+
     return redirect('/')
 
 # 登录页: 当设置了安全路径,本页失效。
@@ -256,7 +277,7 @@ def login():
 
     admin_path = thisdb.getOption('admin_path')
     if admin_path == '':
-        resp = make_response(render_template('%s/login.html' % name))
+        resp = make_response(render_template('%s/login.html' % name, login_key_b64=getLoginKeyB64()))
     else:
         unauthorized_status = thisdb.getOption('unauthorized_status')
         if unauthorized_status == '0':
@@ -298,12 +319,28 @@ def check_login():
         return mw.returnData(True,'已登录')
     return mw.returnData(False,'未登录')
 
+def _getLoginCredentials():
+    """获取登录凭据: 优先 RSA 加密的 key/cipher, 兼容旧的明文表单"""
+    key = request.form.get('key', '').strip()
+    cipher = request.form.get('cipher', '').strip()
+    if cipher != '':
+        from admin import login_crypto
+        plain = login_crypto.decryptLogin(key, cipher)
+        data = json.loads(plain)
+        return str(data.get('u', '')).strip(), str(data.get('p', '')).strip()
+    return request.form.get('username', '').strip(), request.form.get('password', '').strip()
+
+
 @blueprint.route("/verify_login", methods=['POST'])
 def verifyLogin():
     import pyotp
 
-    username = request.form.get('username', '').strip()
-    password = request.form.get('password', '').strip()
+    try:
+        username, password = _getLoginCredentials()
+    except ValueError as e:
+        return mw.returnJson(-1, str(e))
+    except Exception:
+        return mw.returnJson(-1, '登录密钥解析失败,请刷新页面重试!')
 
     info = thisdb.getUserByRoot()
     if info is None or info['name'] != username:
@@ -340,7 +377,9 @@ def verifyLogin():
             session.clear()  # regenerate session 防会话固定
             session['login'] = True
             session['username'] = info['name']
-            session['overdue'] = int(time.time()) + 7 * 24 * 60 * 60
+            session['overdue'] = int(time.time()) + getLoginExpire()
+            # 单点登录: 当前会话设为唯一有效会话
+            single_login.loginBind()
 
             thisdb.updateUserLoginTime()
             mw.writeLog('用户登录', mw.getInfo("二次验证登录成功,帐号:{1},登录IP:{2}", (info['name'], mw.getClientIp())))
@@ -360,8 +399,12 @@ def do_login():
     if admin_close == 'yes':
         return mw.returnData(False, '面板已经关闭!')
 
-    username = request.form.get('username', '').strip()
-    password = request.form.get('password', '').strip()
+    try:
+        username, password = _getLoginCredentials()
+    except ValueError as e:
+        return mw.returnData(False, str(e))
+    except Exception:
+        return mw.returnData(False, '登录密钥解析失败,请刷新页面重试!')
     code = request.form.get('code', '').strip()
 
     # 书签/一键跳转使用后台表单提交(redirect=1), 无法携带验证码,
@@ -413,8 +456,10 @@ def do_login():
     session.clear()
     session['login'] = True
     session['username'] = info['name']
-    session['overdue'] = int(time.time()) + 7 * 24 * 60 * 60
+    session['overdue'] = int(time.time()) + getLoginExpire()
     # regenerate session 防会话固定: session.clear() 后签名 cookie 值完全改变
+    # 单点登录: 当前会话设为唯一有效会话
+    single_login.loginBind()
 
     thisdb.updateUserLoginTime()
     mw.writeLog('用户登录', mw.getInfo("登录成功,帐号:{1},登录IP:{2}", (info['name'], mw.getClientIp())))

@@ -1,3 +1,9 @@
+// 读取 CSRF token(cookie 由服务端下发), 供原生 XHR 请求携带
+function getUploadCsrfToken() {
+	var m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+	return m ? decodeURIComponent(m[1]) : ''
+}
+
 function MyAjax() {
 	this.serverdata = this.erromsg = this.timeout = this.stop = this.xmlhttp = !1, this.transit = !0
 }
@@ -23,6 +29,9 @@ MyAjax.prototype.handle = function(d, f) {
 }, MyAjax.prototype.out = function(b) {
 	this.transit = !0, this.erromsg = 504, this.stop = !0, "function" == typeof b.error && b.error(504)
 }, MyAjax.prototype.carry = function(j) {
+	if(window.MW_BASE && typeof j.url === "string" && j.url.charAt(0) === "/" && j.url.indexOf(window.MW_BASE + "/") !== 0 && j.url !== window.MW_BASE) {
+		j.url = window.MW_BASE + j.url
+	}
 	var i, h, g, l;
 	if(j.lock && !this.transit) {
 		return !1
@@ -46,6 +55,11 @@ MyAjax.prototype.handle = function(d, f) {
 		}
 	} catch(k) {
 		return this.erromsg = 505, j.timeout && j.async && (clearTimeout(this.timeout), this.timeout = !1), this.transit = !0, "function" == typeof j.error && j.error(505), void 0
+	}
+	// 原生 XHR 不经过 $.ajaxSetup, 需手动带 CSRF token, 否则 POST 上传会被 403 拦截
+	var tk = getUploadCsrfToken();
+	if(tk) {
+		i.setRequestHeader("X-CSRF-Token", tk)
 	}
 	i.send(g[0]), j.async === !1 && l.handle(i, j)
 };
